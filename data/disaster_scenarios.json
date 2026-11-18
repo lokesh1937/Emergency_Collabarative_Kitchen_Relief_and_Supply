@@ -1,0 +1,83 @@
+{
+  "description": "Benchmark evaluation scenarios for the Collaborative Emergency Kitchen and Relief System, directly testing Search/CSP, POP, Bayesian Uncertainty, MARL, and GenAI.",
+  "scenarios": [
+    {
+      "id": "scenario_cyclone_surge_and_flood",
+      "name": "Scenario 1: Cyclone Landfall with Flash Flood & Surge Demand",
+      "description": "Tests spatial routing detours (Module 1), Bayesian flood belief updating (Module 3), and POP rescheduling for urgent demand.",
+      "kitchen_layout": "cramped_relief_tent",
+      "initial_orders": [
+        {
+          "order_id": "ORD_001",
+          "destination": "HOSPITAL_DISTRICT",
+          "meal_type": "diabetic_friendly_porridge",
+          "quantity": 100,
+          "urgency_level": "critical",
+          "deadline_min": 45
+        },
+        {
+          "order_id": "ORD_002",
+          "destination": "SHELTER_COASTAL_1",
+          "meal_type": "high_energy_lentil_stew",
+          "quantity": 200,
+          "urgency_level": "high",
+          "deadline_min": 75
+        }
+      ],
+      "dynamic_events": [
+        {
+          "time_elapsed_min": 15,
+          "event_type": "road_blocked",
+          "edge_id": "E5",
+          "description": "Flash flooding on coastal embankment makes route E1/E5 impassable for regular cargo trucks."
+        },
+        {
+          "time_elapsed_min": 25,
+          "event_type": "demand_surge",
+          "destination": "SHELTER_COASTAL_1",
+          "added_quantity": 80,
+          "description": "Surge of 80 displaced residents arrive at Coastal High School without dry rations."
+        }
+      ]
+    },
+    {
+      "id": "scenario_earthquake_equipment_failure",
+      "name": "Scenario 2: Earthquake Seismic Aftershock & Equipment Failure",
+      "description": "Tests CSP infeasibility diagnosis (Module 1), Partial-Order Plan repair (Module 2), and Bayesian stove reliability estimation (Module 3).",
+      "kitchen_layout": "field_hospital_kitchen",
+      "initial_orders": [
+        {
+          "order_id": "ORD_003",
+          "destination": "CAMP_ELEVATED_3",
+          "meal_type": "therapeutic_recovery_khichdi",
+          "quantity": 90,
+          "urgency_level": "medium",
+          "deadline_min": 60
+        },
+        {
+          "order_id": "ORD_004",
+          "destination": "HOSPITAL_DISTRICT",
+          "meal_type": "diabetic_friendly_porridge",
+          "quantity": 120,
+          "urgency_level": "critical",
+          "deadline_min": 40
+        }
+      ],
+      "dynamic_events": [
+        {
+          "time_elapsed_min": 10,
+          "event_type": "equipment_breakdown",
+          "workstation_id": "S1",
+          "description": "Stove S1 suffers gas pressure drop and goes offline. Only S2 remains functional."
+        },
+        {
+          "time_elapsed_min": 20,
+          "event_type": "ingredient_spoilage",
+          "ingredient": "polished_rice_g",
+          "loss_pct": 50,
+          "description": "Warehouse ceiling leak contaminates half the polished rice stockpile."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "description": "Humanitarian relief delivery network grounded in OpenStreetMap disaster topologies and logistics research (Yu et al. 2021).",
+  "nodes": {
+    "DEPOT_CENTRAL_KITCHEN": {
+      "id": "DEPOT_CENTRAL_KITCHEN",
+      "name": "Central Emergency Relief Kitchen Hub",
+      "type": "kitchen_base",
+      "coordinates": {"lat": 20.2961, "lon": 85.8245},
+      "priority_weight": 0
+    },
+    "JUNCTION_A": {
+      "id": "JUNCTION_A",
+      "name": "River Bridge Interchange",
+      "type": "intersection",
+      "coordinates": {"lat": 20.3050, "lon": 85.8350},
+      "priority_weight": 0
+    },
+    "JUNCTION_B": {
+      "id": "JUNCTION_B",
+      "name": "Bypass Crossroad",
+      "type": "intersection",
+      "coordinates": {"lat": 20.2850, "lon": 85.8450},
+      "priority_weight": 0
+    },
+    "JUNCTION_C": {
+      "id": "JUNCTION_C",
+      "name": "Foothill Highway Fork",
+      "type": "intersection",
+      "coordinates": {"lat": 20.3200, "lon": 85.8600},
+      "priority_weight": 0
+    },
+    "HOSPITAL_DISTRICT": {
+      "id": "HOSPITAL_DISTRICT",
+      "name": "District General Trauma Hospital",
+      "type": "medical_facility",
+      "coordinates": {"lat": 20.3120, "lon": 85.8420},
+      "priority_weight": 10,
+      "required_meal_type": "diabetic_friendly_porridge",
+      "baseline_headcount": 120
+    },
+    "SHELTER_COASTAL_1": {
+      "id": "SHELTER_COASTAL_1",
+      "name": "Coastal Evacuation High School",
+      "type": "cyclone_shelter",
+      "coordinates": {"lat": 20.2700, "lon": 85.8700},
+      "priority_weight": 6,
+      "required_meal_type": "high_energy_lentil_stew",
+      "baseline_headcount": 250
+    },
+    "SHELTER_INLAND_2": {
+      "id": "SHELTER_INLAND_2",
+      "name": "Inland Community Relief Center",
+      "type": "shelter",
+      "coordinates": {"lat": 20.2900, "lon": 85.8650},
+      "priority_weight": 5,
+      "required_meal_type": "high_energy_lentil_stew",
+      "baseline_headcount": 180
+    },
+    "CAMP_ELEVATED_3": {
+      "id": "CAMP_ELEVATED_3",
+      "name": "Elevated Hilltop Relief Tent Colony",
+      "type": "mountain_camp",
+      "coordinates": {"lat": 20.3400, "lon": 85.8750},
+      "priority_weight": 7,
+      "required_meal_type": "therapeutic_recovery_khichdi",
+      "baseline_headcount": 90
+    }
+  },
+  "edges": [
+    {
+      "edge_id": "E1",
+      "u": "DEPOT_CENTRAL_KITCHEN",
+      "v": "JUNCTION_A",
+      "distance_km": 3.2,
+      "standard_time_min": 8.0,
+      "flood_vulnerability": 0.45,
+      "road_condition": "paved_two_lane"
+    },
+    {
+      "edge_id": "E2",
+      "u": "DEPOT_CENTRAL_KITCHEN",
+      "v": "JUNCTION_B",
+      "distance_km": 4.1,
+      "standard_time_min": 10.0,
+      "flood_vulnerability": 0.20,
+      "road_condition": "elevated_bypass"
+    },
+    {
+      "edge_id": "E3",
+      "u": "JUNCTION_A",
+      "v": "HOSPITAL_DISTRICT",
+      "distance_km": 1.5,
+      "standard_time_min": 4.0,
+      "flood_vulnerability": 0.10,
+      "road_condition": "emergency_corridor"
+    },
+    {
+      "edge_id": "E4",
+      "u": "JUNCTION_A",
+      "v": "JUNCTION_C",
+      "distance_km": 3.8,
+      "standard_time_min": 9.0,
+      "flood_vulnerability": 0.60,
+      "road_condition": "lowland_causeway"
+    },
+    {
+      "edge_id": "E5",
+      "u": "JUNCTION_B",
+      "v": "SHELTER_COASTAL_1",
+      "distance_km": 5.0,
+      "standard_time_min": 14.0,
+      "flood_vulnerability": 0.85,
+      "road_condition": "coastal_embankment"
+    },
+    {
+      "edge_id": "E6",
+      "u": "JUNCTION_B",
+      "v": "SHELTER_INLAND_2",
+      "distance_km": 2.7,
+      "standard_time_min": 7.0,
+      "flood_vulnerability": 0.30,
+      "road_condition": "suburban_paved"
+    },
+    {
+      "edge_id": "E7",
+      "u": "JUNCTION_A",
+      "v": "SHELTER_INLAND_2",
+      "distance_km": 3.5,
+      "standard_time_min": 9.0,
+      "flood_vulnerability": 0.40,
+      "road_condition": "connecting_artery"
+    },
+    {
+      "edge_id": "E8",
+      "u": "JUNCTION_C",
+      "v": "CAMP_ELEVATED_3",
+      "distance_km": 4.6,
+      "standard_time_min": 16.0,
+      "flood_vulnerability": 0.70,
+      "road_condition": "hill_winding_road"
+    }
+  ],
+  "vehicles": [
+    {
+      "id": "AMBULANCE_VAN_V1",
+      "type": "rapid_medical_van",
+      "capacity_meals": 100,
+      "avg_speed_kmh": 45,
+      "all_terrain": false,
+      "priority_access": true
+    },
+    {
+      "id": "HEAVY_TRUCK_V2",
+      "type": "relief_cargo_truck",
+      "capacity_meals": 350,
+      "avg_speed_kmh": 30,
+      "all_terrain": false,
+      "priority_access": false
+    },
+    {
+      "id": "ALL_TERRAIN_4X4_V3",
+      "type": "rugged_suv",
+      "capacity_meals": 150,
+      "avg_speed_kmh": 35,
+      "all_terrain": true,
+      "priority_access": false
+    }
+  ]
+}

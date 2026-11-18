@@ -1,0 +1,77 @@
+{
+  "description": "Emergency kitchen layout benchmarks grounded in Overcooked-AI (Carroll et al. 2019, Sun et al. 2025) adapted for emergency field operations.",
+  "tile_legend": {
+    ".": "walkable_floor",
+    "X": "counter_boundary_wall",
+    "S": "cooking_station_stove",
+    "K": "washing_sink_station",
+    "C": "cutting_prep_station",
+    "P": "packaging_assembly_station",
+    "I": "ingredient_pantry_storage",
+    "D": "dispatch_delivery_counter"
+  },
+  "layouts": {
+    "cramped_relief_tent": {
+      "id": "cramped_relief_tent",
+      "name": "Cramped Cyclone Relief Tent (7x7 Grid)",
+      "description": "High spatial contention layout testing multi-agent collision avoidance and corridor bottlenecking.",
+      "dimensions": {"width": 7, "height": 7},
+      "grid": [
+        "XXXXXXX",
+        "XI...SX",
+        "X.X.X.X",
+        "XC...PX",
+        "X.X.X.X",
+        "XK...DX",
+        "XXXXXXX"
+      ],
+      "workstations": {
+        "I1": {"type": "pantry", "coord": [1, 1], "access_points": [[1, 2]]},
+        "S1": {"type": "stove", "coord": [1, 5], "access_points": [[1, 4]], "capacity": 2},
+        "C1": {"type": "cutting_station", "coord": [3, 1], "access_points": [[3, 2]], "capacity": 1},
+        "P1": {"type": "packaging_station", "coord": [3, 5], "access_points": [[3, 4]], "capacity": 1},
+        "K1": {"type": "sink", "coord": [5, 1], "access_points": [[5, 2]], "capacity": 1},
+        "D1": {"type": "delivery_counter", "coord": [5, 5], "access_points": [[5, 4]], "capacity": 2}
+      },
+      "default_agents": [
+        {"id": "chef_agent_1", "role": "chef", "initial_coord": [1, 3]},
+        {"id": "chef_agent_2", "role": "prep_assistant", "initial_coord": [3, 3]},
+        {"id": "logistics_agent_1", "role": "packager", "initial_coord": [5, 3]}
+      ]
+    },
+    "field_hospital_kitchen": {
+      "id": "field_hospital_kitchen",
+      "name": "Field Hospital Scaled Kitchen (10x8 Grid)",
+      "description": "Dual-station setup testing parallel partial-order planning, load balancing, and equipment failure recovery.",
+      "dimensions": {"width": 10, "height": 8},
+      "grid": [
+        "XXXXXXXXXX",
+        "XI1..XX..S1X",
+        "XI2..XX..S2X",
+        "X..........X",
+        "XC1..XX..P1X",
+        "XC2..XX..P2X",
+        "XK1......D1X",
+        "XXXXXXXXXX"
+      ],
+      "workstations": {
+        "I1": {"type": "pantry", "coord": [1, 1], "access_points": [[1, 2]], "capacity": 2},
+        "I2": {"type": "pantry", "coord": [2, 1], "access_points": [[2, 2]], "capacity": 2},
+        "S1": {"type": "stove", "coord": [1, 8], "access_points": [[1, 7]], "capacity": 2},
+        "S2": {"type": "stove", "coord": [2, 8], "access_points": [[2, 7]], "capacity": 2},
+        "C1": {"type": "cutting_station", "coord": [4, 1], "access_points": [[4, 2]], "capacity": 1},
+        "C2": {"type": "cutting_station", "coord": [5, 1], "access_points": [[5, 2]], "capacity": 1},
+        "P1": {"type": "packaging_station", "coord": [4, 8], "access_points": [[4, 7]], "capacity": 2},
+        "P2": {"type": "packaging_station", "coord": [5, 8], "access_points": [[5, 7]], "capacity": 2},
+        "K1": {"type": "sink", "coord": [6, 1], "access_points": [[6, 2]], "capacity": 2},
+        "D1": {"type": "delivery_counter", "coord": [6, 8], "access_points": [[6, 7]], "capacity": 4}
+      },
+      "default_agents": [
+        {"id": "chef_lead", "role": "head_cook", "initial_coord": [3, 4]},
+        {"id": "chef_assistant", "role": "prep_cook", "initial_coord": [3, 2]},
+        {"id": "runner_agent", "role": "runner_packager", "initial_coord": [3, 7]},
+        {"id": "expediter_agent", "role": "dispatcher", "initial_coord": [5, 5]}
+      ]
+    }
+  }
+}

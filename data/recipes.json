@@ -1,0 +1,215 @@
+{
+  "description": "Grounded in UN World Food Programme (WFP) emergency nutrition standards and USDA FoodData Central allergen/nutrient profiles.",
+  "source_standards": {
+    "target_kcal_per_person_day": 2100,
+    "protein_target_pct": 10.0,
+    "fat_target_pct": 17.0,
+    "carb_target_pct": 73.0
+  },
+  "recipes": {
+    "high_energy_lentil_stew": {
+      "id": "high_energy_lentil_stew",
+      "name": "High-Energy Lentil & Vegetable Stew",
+      "category": "standard_ration",
+      "dietary_flags": ["vegan", "gluten_free", "dairy_free", "nut_free"],
+      "allergens": [],
+      "nutritional_profile": {
+        "calories_kcal": 620,
+        "protein_g": 24,
+        "carbs_g": 85,
+        "fat_g": 18,
+        "sodium_mg": 480
+      },
+      "ingredients": {
+        "red_lentils_g": 120,
+        "mixed_vegetables_g": 150,
+        "vegetable_oil_ml": 20,
+        "clean_water_ml": 400,
+        "iodized_salt_g": 4
+      },
+      "steps": [
+        {
+          "step_id": "wash_veg",
+          "name": "Wash mixed vegetables",
+          "workstation": "sink",
+          "duration_sec": 30,
+          "preconditions": []
+        },
+        {
+          "step_id": "chop_veg",
+          "name": "Chop vegetables",
+          "workstation": "cutting_station",
+          "duration_sec": 45,
+          "preconditions": ["wash_veg"]
+        },
+        {
+          "step_id": "boil_lentils",
+          "name": "Boil red lentils in clean water",
+          "workstation": "stove",
+          "duration_sec": 120,
+          "preconditions": []
+        },
+        {
+          "step_id": "simmer_stew",
+          "name": "Combine chopped vegetables, oil, salt and simmer",
+          "workstation": "stove",
+          "duration_sec": 90,
+          "preconditions": ["chop_veg", "boil_lentils"]
+        },
+        {
+          "step_id": "package_stew",
+          "name": "Package hot stew in thermal insulation container",
+          "workstation": "packaging_station",
+          "duration_sec": 25,
+          "preconditions": ["simmer_stew"]
+        }
+      ]
+    },
+    "diabetic_friendly_porridge": {
+      "id": "diabetic_friendly_porridge",
+      "name": "Low-Glycemic Millet & Vegetable Porridge",
+      "category": "diabetic_medical",
+      "dietary_flags": ["diabetic_safe", "low_glycemic", "gluten_free", "nut_free", "low_sodium"],
+      "allergens": [],
+      "nutritional_profile": {
+        "calories_kcal": 450,
+        "protein_g": 18,
+        "carbs_g": 55,
+        "fat_g": 10,
+        "sodium_mg": 180
+      },
+      "ingredients": {
+        "finger_millet_g": 100,
+        "steamed_greens_g": 120,
+        "vegetable_oil_ml": 10,
+        "clean_water_ml": 450,
+        "low_sodium_salt_g": 2
+      },
+      "steps": [
+        {
+          "step_id": "wash_greens",
+          "name": "Clean and sanitize green leafy vegetables",
+          "workstation": "sink",
+          "duration_sec": 35,
+          "preconditions": []
+        },
+        {
+          "step_id": "chop_greens",
+          "name": "Finely shred greens",
+          "workstation": "cutting_station",
+          "duration_sec": 40,
+          "preconditions": ["wash_greens"]
+        },
+        {
+          "step_id": "cook_millet",
+          "name": "Slow-simmer millet porridge with measured water",
+          "workstation": "stove",
+          "duration_sec": 110,
+          "preconditions": []
+        },
+        {
+          "step_id": "blend_greens",
+          "name": "Incorporate shredded greens into porridge",
+          "workstation": "stove",
+          "duration_sec": 45,
+          "preconditions": ["cook_millet", "chop_greens"]
+        },
+        {
+          "step_id": "package_diabetic",
+          "name": "Package and seal with high-priority medical label",
+          "workstation": "packaging_station",
+          "duration_sec": 30,
+          "preconditions": ["blend_greens"]
+        }
+      ]
+    },
+    "therapeutic_recovery_khichdi": {
+      "id": "therapeutic_recovery_khichdi",
+      "name": "Therapeutic Mung Dal & Rice Khichdi",
+      "category": "vulnerable_recovery",
+      "dietary_flags": ["bland_diet", "easy_digest", "nut_free", "gluten_free"],
+      "allergens": [],
+      "nutritional_profile": {
+        "calories_kcal": 510,
+        "protein_g": 20,
+        "carbs_g": 78,
+        "fat_g": 12,
+        "sodium_mg": 320
+      },
+      "ingredients": {
+        "polished_rice_g": 75,
+        "split_mung_dal_g": 75,
+        "turmeric_powder_g": 2,
+        "purified_water_ml": 500,
+        "vegetable_oil_ml": 12,
+        "iodized_salt_g": 3
+      },
+      "steps": [
+        {
+          "step_id": "rinse_grains",
+          "name": "Rinse rice and mung dal together",
+          "workstation": "sink",
+          "duration_sec": 30,
+          "preconditions": []
+        },
+        {
+          "step_id": "pressure_cook",
+          "name": "Soft-cook grains with turmeric, oil, and salt",
+          "workstation": "stove",
+          "duration_sec": 130,
+          "preconditions": ["rinse_grains"]
+        },
+        {
+          "step_id": "package_recovery",
+          "name": "Portion into spill-resistant insulated bowl",
+          "workstation": "packaging_station",
+          "duration_sec": 25,
+          "preconditions": ["pressure_cook"]
+        }
+      ]
+    },
+    "emergency_ready_ration": {
+      "id": "emergency_ready_ration",
+      "name": "No-Cook Fortified Energy Bar Ration",
+      "category": "immediate_rapid_dispatch",
+      "dietary_flags": ["ready_to_eat", "high_calorie", "shelf_stable", "no_cooking_needed"],
+      "allergens": ["soy"],
+      "nutritional_profile": {
+        "calories_kcal": 700,
+        "protein_g": 28,
+        "carbs_g": 90,
+        "fat_g": 24,
+        "sodium_mg": 210
+      },
+      "ingredients": {
+        "fortified_oat_flour_g": 120,
+        "soy_protein_isolate_g": 35,
+        "jaggery_syrup_ml": 40,
+        "vegetable_shortening_g": 25
+      },
+      "steps": [
+        {
+          "step_id": "mix_dry_ingredients",
+          "name": "Homogenize oat flour and protein isolate",
+          "workstation": "cutting_station",
+          "duration_sec": 40,
+          "preconditions": []
+        },
+        {
+          "step_id": "bind_and_press",
+          "name": "Bind with jaggery syrup and cold-press into bars",
+          "workstation": "cutting_station",
+          "duration_sec": 50,
+          "preconditions": ["mix_dry_ingredients"]
+        },
+        {
+          "step_id": "foil_wrap",
+          "name": "Vacuum foil packaging for long shelf-life",
+          "workstation": "packaging_station",
+          "duration_sec": 20,
+          "preconditions": ["bind_and_press"]
+        }
+      ]
+    }
+  }
+}
