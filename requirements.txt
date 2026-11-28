@@ -5,3 +5,10 @@ pydantic>=2.0.0
 networkx>=3.0.0
 matplotlib>=3.7.0
 streamlit>=1.30.0
+# ASGI Web Dashboard (Module 4+)
+starlette>=0.37.0
+uvicorn>=0.29.0
+# Module 5: Groq Generative AI Incident Commander
+groq>=1.7.0
+python-dotenv>=1.0.0
+

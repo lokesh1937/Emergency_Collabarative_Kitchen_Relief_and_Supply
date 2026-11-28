@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Emergency Relief Kitchen & Logistics Coordination</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+  <!-- Top Navigation Bar -->
+  <header class="top-nav">
+    <div class="brand">
+      <span class="brand-icon">🍲</span>
+      <span class="brand-title">Emergency Relief Kitchen & Logistics Mission Control</span>
+      <span class="brand-badge">GROUP 16</span>
+    </div>
+    <div class="system-status">
+      <span><span class="status-dot"></span> Backend Engine: Online</span>
+      <span>API Latency: &lt; 2ms</span>
+      <span>Render: 60 FPS Canvas</span>
+    </div>
+  </header>
+
+  <!-- Main Dashboard Container -->
+  <main class="dashboard-container">
+
+    <!-- LEFT COLUMN: Overcooked 2D Canvas Visualizer -->
+    <section class="left-col">
+      <div class="card">
+        <div class="card-title">
+          <span>🎮 KITCHEN SIMULATION (OVERCOOKED 2D CANVAS)</span>
+          <span id="stepCounter" style="font-size: 12px; color: var(--text-muted);">Total Steps: --</span>
+        </div>
+
+        <!-- Overcooked-style Order Tickets HUD -->
+        <div class="order-hud">
+          <div class="order-ticket critical">
+            <div class="ticket-header">
+              <span>🏥 HOSPITAL DISTRICT</span>
+              <span style="color: var(--accent-red)">PRIORITY 10</span>
+            </div>
+            <div class="ticket-meal">Diabetic Porridge (120 rations)</div>
+            <div style="font-size: 11px; color: var(--text-muted)">⏱ Deadline: 60m | Strict GI Profile</div>
+          </div>
+
+          <div class="order-ticket">
+            <div class="ticket-header">
+              <span>🏫 COASTAL SHELTER</span>
+              <span style="color: var(--accent-amber)">PRIORITY 6</span>
+            </div>
+            <div class="ticket-meal">High-Energy Lentil Stew (250 rations)</div>
+            <div style="font-size: 11px; color: var(--text-muted)">⏱ Deadline: 80m | UN WFP 2100 kcal</div>
+          </div>
+
+          <div class="order-ticket">
+            <div class="ticket-header">
+              <span>⛺ ELEVATED CAMP</span>
+              <span style="color: var(--accent-cyan)">PRIORITY 7</span>
+            </div>
+            <div class="ticket-meal">Mung Dal Khichdi (90 rations)</div>
+            <div style="font-size: 11px; color: var(--text-muted)">⏱ Deadline: 70m | 4x4 Mountain SUV</div>
+          </div>
+        </div>
+
+        <!-- HTML5 Canvas -->
+        <div class="canvas-wrapper">
+          <canvas id="kitchenCanvas"></canvas>
+
+          <!-- Playback Controls -->
+          <div class="controls-bar">
+            <div class="btn-group">
+              <button id="btnPlay" class="primary">▶ Play</button>
+              <button id="btnPause">⏸ Pause</button>
+              <button id="btnReset">↺ Reset</button>
+            </div>
+
+            <div style="font-size: 12px; color: var(--text-muted);" id="statusLabel">
+              Ready
+            </div>
+
+            <div class="btn-group">
+              <span style="font-size: 12px; color: var(--text-muted); align-self: center; margin-right: 4px;">Speed:</span>
+              <button class="speed-btn" data-speed="0.5">0.5x</button>
+              <button class="speed-btn primary" data-speed="1.0">1.0x</button>
+              <button class="speed-btn" data-speed="2.0">2.0x</button>
+              <button class="speed-btn" data-speed="4.0">4.0x</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: Mission Control & AI Modules -->
+    <section class="right-col">
+
+      <!-- Module Selection -->
+      <div class="card">
+        <div class="card-title">
+          <span>⚙️ SIMULATION / AGENT MODE</span>
+        </div>
+        <select id="selectMode" style="width: 100%; background: #0d1527; color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 6px; font-weight: 600;">
+          <option value="search_astar">Time-Space A* Search (Zero Collisions Guarantee)</option>
+          <option value="marl">Cooperative MARL Policy (Value Decomposition Network)</option>
+        </select>
+      </div>
+
+      <!-- Facility Batch & Hazards -->
+      <div class="card">
+        <div class="card-title">
+          <span>📦 ACTIVE ORDERS & DISASTER TELEMETRY</span>
+        </div>
+
+        <div style="font-size: 12px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">FACILITIES IN DISPATCH BATCH:</div>
+        <div class="toggle-group" style="margin-bottom: 14px;">
+          <label class="toggle-label">
+            <span>🏥 District General Trauma Hospital (Critical)</span>
+            <input type="checkbox" class="facility-chk" value="HOSPITAL_DISTRICT" checked>
+          </label>
+          <label class="toggle-label">
+            <span>🏫 Coastal Evacuation High School (Flood Prone)</span>
+            <input type="checkbox" class="facility-chk" value="SHELTER_COASTAL_1" checked>
+          </label>
+          <label class="toggle-label">
+            <span>⛺ Elevated Hilltop Relief Tent Colony (Mountain)</span>
+            <input type="checkbox" class="facility-chk" value="CAMP_ELEVATED_3">
+          </label>
+        </div>
+
+        <div style="font-size: 12px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">DYNAMIC HAZARDS & SENSORS:</div>
+        <div class="toggle-group">
+          <label class="toggle-label">
+            <span>🔥 Thermal Sensor Spike on Stove S1 (Bayes Update)</span>
+            <input type="checkbox" id="chkThermal">
+          </label>
+          <label class="toggle-label">
+            <span>🌊 Flash Flood on Bridge E1 (Dynamic Detour)</span>
+            <input type="checkbox" id="chkFlood">
+          </label>
+        </div>
+      </div>
+
+      <!-- Bayesian Risk & Logistics Detour -->
+      <div class="card">
+        <div class="card-title">
+          <span>🎲 BAYESIAN RISK & ROAD ROUTING (DIJKSTRA)</span>
+        </div>
+
+        <div class="metric-grid">
+          <div class="metric-box">
+            <div class="metric-lbl">P(Stove S1 Operational)</div>
+            <div class="metric-val" id="metricStove">94.0%</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-lbl">Joint Mission Success P(Success)</div>
+            <div class="metric-val" id="metricJoint">82.8%</div>
+          </div>
+        </div>
+
+        <div id="routeInfoBox" style="margin-top: 12px; font-size: 12px; background: #0d1527; padding: 10px; border-radius: 6px; border: 1px solid #1e293b;">
+          Computing optimal delivery path...
+        </div>
+
+        <div id="alertContingency" style="display: none; margin-top: 10px; font-size: 12px; color: #f87171; background: #3b0764; padding: 10px; border-radius: 6px; border: 1px solid #7e22ce;">
+        </div>
+      </div>
+
+      <!-- CSP Task Allocation Schedule Table -->
+      <div class="card">
+        <div class="card-title">
+          <span>📋 CSP TASK ALLOCATION SCHEDULE (INTERLEAVED)</span>
+        </div>
+
+        <div id="auditBox" style="display: none; margin-bottom: 10px; font-size: 12px; color: #f87171; background: #450a0a; padding: 8px; border-radius: 6px;"></div>
+
+        <div class="schedule-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Step</th>
+                <th>Station</th>
+                <th>Agent</th>
+                <th>Window</th>
+                <th>Urgency</th>
+              </tr>
+            </thead>
+            <tbody id="cspTableBody">
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Module 5: Groq XAI Incident Commander -->
+      <div class="card" id="xaiCard">
+        <div class="card-title" style="display: flex; justify-content: space-between; align-items: center;">
+          <span>🤖 MODULE 5 — GROQ AI INCIDENT COMMANDER</span>
+          <button id="btnXaiBrief" style="background: linear-gradient(135deg, #7c3aed, #4f46e5); color: white; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 700; letter-spacing: 0.5px;">
+            ⚡ GENERATE BRIEF
+          </button>
+        </div>
+
+        <div id="xaiModel" style="font-size: 11px; color: var(--text-muted); margin-bottom: 10px;">
+          Powered by Groq (llama-3.1-8b-instant) · Grounded XAI · Set GROQ_API_KEY in .env
+        </div>
+
+        <div id="xaiLoader" style="display: none; text-align: center; padding: 20px; color: var(--text-muted); font-size: 13px;">
+          <div style="margin-bottom: 8px;">⏳ Querying Groq AI...</div>
+          <div style="font-size: 11px;">Free tier · ~1-2s response time</div>
+        </div>
+
+        <div id="xaiBriefBox" style="display: none; font-size: 12px; line-height: 1.7;">
+        </div>
+
+        <div id="xaiPlaceholder" style="font-size: 12px; color: var(--text-muted); padding: 14px; background: #0d1527; border-radius: 6px; border: 1px dashed #1e3a5f; text-align: center;">
+          Click <strong style="color: #818cf8;">⚡ GENERATE BRIEF</strong> after running a simulation to get a natural-language<br>
+          XAI explanation from the Groq AI Incident Commander.
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Load JavaScript Scripts -->
+  <script src="/static/js/relief_kitchen_canvas.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
