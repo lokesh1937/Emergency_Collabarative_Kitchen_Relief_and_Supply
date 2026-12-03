@@ -41,7 +41,7 @@ def _get_groq_client():
         return None
     try:
         from groq import Groq
-        _groq_client = Groq(api_key=api_key)
+        _groq_client = Groq(api_key=api_key, timeout=8.0, max_retries=1)
         return _groq_client
     except Exception:
         return None

@@ -144,6 +144,281 @@ class MultiAgentKitchenPlanner:
 
         return planned_paths
 
+    def plan_cooperative_step(self, env) -> Tuple[Dict[str, int], Dict[str, str]]:
+        """
+        Computes one collision-free joint action step for all agents in MultiAgentKitchenEnv
+        using Time-Space A* receding-horizon planning with corridor yielding.
+        """
+        from src.rl.kitchen_env import Action, Item
+
+        sink_coord = (5, 1)
+        cutting_coord = (3, 1)
+        stove_coord = (1, 5)
+
+        pantry_acc = (1, 2)
+        sink_acc = (5, 2)
+        cutting_acc = (3, 2)
+        stove_acc = (1, 4)
+        packaging_acc = (3, 4)
+        delivery_acc = (5, 4)
+
+        sink_st = env.workstations[sink_coord]
+        cut_st = env.workstations[cutting_coord]
+        stove_st = env.workstations[stove_coord]
+
+        goals: Dict[str, Tuple[Tuple[int, int], int, bool, str]] = {}
+
+        # Chef 1 (Prep specialist: Pantry -> Sink -> Cutting)
+        c1_id = env.agent_ids[0]
+        c1_held = env.agent_states[c1_id]["held"]
+        if c1_held == Item.RAW_VEG:
+            if sink_st["contents"] == Item.NONE:
+                goals[c1_id] = (sink_acc, 10, True, "To Sink (Wash)")
+            else:
+                goals[c1_id] = (sink_acc, 8, False, "Wait Sink")
+        elif c1_held == Item.WASHED_VEG:
+            if cut_st["contents"] == Item.NONE:
+                goals[c1_id] = (cutting_acc, 11, True, "To Cutting Board")
+            else:
+                goals[c1_id] = (cutting_acc, 8, False, "Wait Cutting")
+        elif c1_held == Item.CHOPPED_VEG:
+            if stove_st["contents"] == Item.NONE:
+                goals[c1_id] = (stove_acc, 12, True, "To Stove")
+            else:
+                goals[c1_id] = (packaging_acc, 5, False, "Yield Alcove")
+        else:
+            if sink_st["contents"] == Item.WASHED_VEG:
+                goals[c1_id] = (sink_acc, 10, True, "Pickup Washed Veg")
+            elif sink_st["contents"] == Item.RAW_VEG:
+                goals[c1_id] = (sink_acc, 7, False, "Washing at Sink")
+            elif env.meals_delivered + (1 if stove_st["contents"] != Item.NONE else 0) + (1 if cut_st["contents"] != Item.NONE else 0) < env.target_meals:
+                goals[c1_id] = (pantry_acc, 9, True, "Fetch Pantry Rations")
+            else:
+                goals[c1_id] = (pantry_acc, 3, False, "Standby Pantry")
+
+        # Chef 2 (Cook lead: Cutting -> Stove, yields in alcove (3,4))
+        c2_id = env.agent_ids[1]
+        c2_held = env.agent_states[c2_id]["held"]
+        if c2_held == Item.CHOPPED_VEG:
+            if stove_st["contents"] == Item.NONE:
+                goals[c2_id] = (stove_acc, 13, True, "Load Stove Pot")
+            else:
+                goals[c2_id] = (packaging_acc, 6, False, "Hold Until Pot Free")
+        elif c2_held == Item.COOKED_STEW:
+            goals[c2_id] = (delivery_acc, 14, True, "Deliver Hot Stew")
+        else:
+            if cut_st["contents"] == Item.CHOPPED_VEG and stove_st["contents"] == Item.NONE:
+                goals[c2_id] = (cutting_acc, 12, True, "Pickup Chopped Veg")
+            else:
+                goals[c2_id] = (packaging_acc, 4, False, "Yield Alcove (3,4)")
+
+        # Logistics Runner (Dispatch: Stove -> Delivery, yields at (5,4))
+        r_id = env.agent_ids[2]
+        r_held = env.agent_states[r_id]["held"]
+        if r_held == Item.COOKED_STEW:
+            goals[r_id] = (delivery_acc, 15, True, "Dispatch Meal")
+        else:
+            if stove_st["contents"] == Item.COOKED_STEW:
+                goals[r_id] = (stove_acc, 14, True, "Collect Ready Stew")
+            else:
+                goals[r_id] = (delivery_acc, 2, False, "Standby Dispatch")
+
+        alcoves = {pantry_acc, sink_acc, cutting_acc, stove_acc, packaging_acc, delivery_acc}
+        spine = {(1, 3), (2, 3), (3, 3), (4, 3), (5, 3)}
+        cur_positions = {aid: tuple(env.agent_states[aid]["pos"]) for aid in env.agent_ids}
+
+        def effective_priority(aid: str) -> Tuple[int, int, int]:
+            cur_p = cur_positions[aid]
+            tgt_p, prio, _, _ = goals[aid]
+            goal_occupied_by_other = any(
+                cur_positions[o] == tgt_p for o in env.agent_ids if o != aid
+            )
+            in_spine = 1 if (cur_p in spine and tgt_p != cur_p and not goal_occupied_by_other) else 0
+            can_advance = 1 if not goal_occupied_by_other else 0
+            return (in_spine, can_advance, prio)
+
+        ordered_agents = sorted(env.agent_ids, key=effective_priority, reverse=True)
+        res_table: Set[Tuple[int, int, int]] = set()
+        edge_res_table: Set[Tuple[int, int, int, int, int]] = set()
+        actions: Dict[str, int] = {}
+        action_notes: Dict[str, str] = {}
+
+        for a_id in ordered_agents:
+            cur_pos = cur_positions[a_id]
+            target_tile, _, should_interact, label = goals[a_id]
+
+            if cur_pos == target_tile and should_interact:
+                actions[a_id] = Action.INTERACT
+                action_notes[a_id] = label
+                for pt_t in range(4):
+                    res_table.add((cur_pos[0], cur_pos[1], pt_t))
+                continue
+
+            local_res = set(res_table)
+            for other_id, other_pos in cur_positions.items():
+                if other_id != a_id and other_id not in actions and other_pos in alcoves:
+                    local_res.add((other_pos[0], other_pos[1], 1))
+
+            path = self.pathfinder.find_path(
+                start=cur_pos,
+                goal=target_tile,
+                reservation_table=local_res,
+                edge_reservation_table=edge_res_table,
+                max_time=25
+            )
+
+            if path is None or (len(path) == 1 and cur_pos in spine):
+                for alcove in [packaging_acc, delivery_acc, stove_acc, pantry_acc, sink_acc, cutting_acc]:
+                    occupied_or_reserved = (
+                        (alcove[0], alcove[1], 1) in res_table
+                        or any(cur_positions[o] == alcove for o in env.agent_ids if o != a_id)
+                    )
+                    if not occupied_or_reserved:
+                        alt = self.pathfinder.find_path(
+                            start=cur_pos,
+                            goal=alcove,
+                            reservation_table=local_res,
+                            edge_reservation_table=edge_res_table,
+                            max_time=12
+                        )
+                        if alt and len(alt) > 1:
+                            path = alt
+                            label = "Yield Corridor"
+                            break
+
+            if path and len(path) >= 2:
+                next_pos = path[1]
+                blocked_by_stationary = any(
+                    cur_positions[o] == next_pos and (o not in actions or actions[o] in (Action.STAY, Action.INTERACT))
+                    for o in env.agent_ids if o != a_id
+                )
+                if blocked_by_stationary:
+                    actions[a_id] = Action.STAY
+                    action_notes[a_id] = f"Yield ({label})"
+                    for pt_t in range(3):
+                        res_table.add((cur_pos[0], cur_pos[1], pt_t))
+                else:
+                    dr, dc = next_pos[0] - cur_pos[0], next_pos[1] - cur_pos[1]
+                    act = Action.STAY
+                    for k, delta in Action.DELTAS.items():
+                        if k != Action.INTERACT and delta == (dr, dc):
+                            act = k
+                            break
+                    actions[a_id] = act
+                    action_notes[a_id] = label if act != Action.STAY else f"Yield ({label})"
+                    for pt_t, coord in enumerate(path[:8]):
+                        res_table.add((coord[0], coord[1], pt_t))
+                        if pt_t > 0:
+                            prev_c = path[pt_t - 1]
+                            edge_res_table.add((prev_c[0], prev_c[1], coord[0], coord[1], pt_t - 1))
+            else:
+                actions[a_id] = Action.STAY
+                action_notes[a_id] = label if cur_pos == target_tile else "Yield/Wait"
+                for pt_t in range(3):
+                    res_table.add((cur_pos[0], cur_pos[1], pt_t))
+
+        changed = True
+        while changed:
+            changed = False
+            resolved_next = {}
+            for a_id in env.agent_ids:
+                cur_p = cur_positions[a_id]
+                dr, dc = Action.DELTAS[actions[a_id]]
+                resolved_next[a_id] = (cur_p[0] + dr, cur_p[1] + dc)
+
+            for i, a_id in enumerate(ordered_agents):
+                for b_id in ordered_agents[i + 1:]:
+                    if resolved_next[a_id] == resolved_next[b_id] or (
+                        resolved_next[a_id] == cur_positions[b_id]
+                        and resolved_next[b_id] == cur_positions[a_id]
+                    ):
+                        actions[b_id] = Action.STAY
+                        action_notes[b_id] = "Yield Safety"
+                        changed = True
+                        break
+                if changed:
+                    break
+
+        return actions, action_notes
+
+    def simulate_kitchen_workflow(self, target_meals: int = 2, max_steps: int = 80) -> Dict:
+        """
+        Simulates a full multi-stage kitchen episode using Time-Space A* receding-horizon
+        planning with dynamic yielding in alcoves, driving MultiAgentKitchenEnv from raw
+        ingredients through washing, chopping, simmering, and final delivery.
+        """
+        from src.rl.kitchen_env import MultiAgentKitchenEnv, Item
+
+        env = MultiAgentKitchenEnv(
+            layout_name="cramped_relief_tent",
+            max_steps=max_steps,
+            target_meals=target_meals
+        )
+        env.reset()
+
+        item_names = {
+            Item.NONE: "empty",
+            Item.RAW_VEG: "raw_veg",
+            Item.WASHED_VEG: "washed_veg",
+            Item.CHOPPED_VEG: "chopped_veg",
+            Item.COOKED_STEW: "cooked_stew",
+            Item.PACKED_MEAL: "packed_meal",
+        }
+
+        frames = []
+
+        def snapshot(t_idx: int, action_notes: Dict[str, str], step_coll: int, total_coll: int, meals: int):
+            agents_dict = {}
+            for a_id in env.agent_ids:
+                st = env.agent_states[a_id]
+                agents_dict[a_id] = {
+                    "pos": list(st["pos"]),
+                    "facing": list(st["facing"]),
+                    "held": item_names.get(st["held"], "empty"),
+                    "action": action_notes.get(a_id, "READY")
+                }
+            stations_dict = {}
+            for coord, w in env.workstations.items():
+                if w["contents"] != Item.NONE:
+                    stations_dict[f"{coord[0]}_{coord[1]}"] = {
+                        "id": w["id"],
+                        "type": w["type"],
+                        "contents": item_names.get(w["contents"], "busy"),
+                        "timer": w["timer"]
+                    }
+            frames.append({
+                "t": t_idx,
+                "agents": agents_dict,
+                "stations": stations_dict,
+                "meals_delivered": meals,
+                "target_meals": target_meals,
+                "collisions": step_coll,
+                "total_collisions": total_coll
+            })
+
+        snapshot(0, {a: "READY" for a in env.agent_ids}, 0, 0, 0)
+
+        for step_idx in range(1, max_steps + 1):
+            actions, action_notes = self.plan_cooperative_step(env)
+            _, _, done, info = env.step(actions)
+            snapshot(
+                step_idx,
+                action_notes,
+                info["step_collisions"],
+                info["total_collisions"],
+                info["meals_delivered"]
+            )
+            if done:
+                break
+
+        return {
+            "success": True,
+            "frames": frames,
+            "total_steps": len(frames),
+            "meals_delivered": env.meals_delivered,
+            "total_collisions": env.total_collisions
+        }
+
 
 class ReliefLogisticsRouter:
     """

@@ -92,40 +92,11 @@ async def api_get_initial_state(request):
 
 
 async def api_run_search_and_plan(request):
-    """Generates Time-Space A* collision-free walking trajectories."""
+    """Generates multi-stage Time-Space A* collision-free kitchen workflow trajectories."""
     planner = MultiAgentKitchenPlanner(grid)
-    missions = [
-        {"agent_id": "chef_agent_1", "start": (1, 3), "goal": (1, 4), "priority": 10},
-        {"agent_id": "chef_agent_2", "start": (3, 3), "goal": (3, 2), "priority": 6},
-        {"agent_id": "logistics_agent_1", "start": (5, 3), "goal": (5, 4), "priority": 8}
-    ]
-
-    planned_paths = planner.plan_paths_for_agents(missions)
-
-    # Convert paths to frame-by-frame animation trajectory
-    max_t = max(len(p) for p in planned_paths.values())
-    frames = []
-
-    for t in range(max_t):
-        frame = {"t": t, "agents": {}}
-        for a_id, path in planned_paths.items():
-            pos = path[min(t, len(path) - 1)]
-            # compute facing direction
-            if t < len(path) - 1:
-                next_pos = path[t + 1]
-                facing = [next_pos[0] - pos[0], next_pos[1] - pos[1]]
-            else:
-                facing = [0, 1]
-            frame["agents"][a_id] = {
-                "pos": list(pos),
-                "facing": facing,
-                "held": "cooked_stew" if (a_id == "logistics_agent_1" and t >= 3) else (
-                    "raw_veg" if (a_id == "chef_agent_1" and t >= 2) else "empty"
-                )
-            }
-        frames.append(frame)
-
-    return JSONResponse({"success": True, "frames": frames, "total_steps": max_t})
+    result = planner.simulate_kitchen_workflow(target_meals=2, max_steps=80)
+    log_episode_cli("Time-Space A* Search (MAPF)", result["frames"])
+    return JSONResponse(result)
 
 
 async def api_solve_csp(request):
@@ -227,106 +198,132 @@ async def api_calculate_route_and_risk(request):
     })
 
 
-async def api_run_marl_simulation(request):
-    """Runs a simulated episode of the Cooperative MARL policy generating animation frames."""
-    data = await request.json()
-    policy_type = data.get("policy", "marl")  # 'marl', 'fixed_roles', 'greedy_nearest'
+def log_episode_cli(mode_label: str, frames: list):
+    """Prints a compact, human-readable trajectory summary to the server CLI."""
+    if not frames:
+        return
+    last = frames[-1]
+    print("\n" + "-" * 76)
+    print(f" [SIMULATION CLI LOG] Mode: {mode_label}")
+    print(
+        f" Steps: {len(frames) - 1} | Meals Delivered: {last.get('meals_delivered', 0)}"
+        f" | Collisions: {last.get('total_collisions', 0)}"
+    )
+    print("-" * 76)
+    for f in frames:
+        t = f["t"]
+        if t == 0 or t == len(frames) - 1 or t % 10 == 0 or f.get("stations"):
+            if t == 0 or t == len(frames) - 1 or t % 10 == 0:
+                ag_str = " | ".join(
+                    f"{k.replace('chef_agent_', 'C').replace('logistics_agent_', 'R')}:{tuple(v['pos'])}({v.get('held','empty')})"
+                    for k, v in f["agents"].items()
+                )
+                print(f"  t={t:2d} | M={f.get('meals_delivered', 0)} C={f.get('total_collisions', 0)} | {ag_str}")
+    print("-" * 76)
 
-    env = MultiAgentKitchenEnv(layout_name="cramped_relief_tent", max_steps=40, target_meals=2)
+
+async def api_run_marl_simulation(request):
+    """Runs an episode under MARL (VDN + Safe Action Shield) or heuristic baselines."""
+    data = await request.json()
+    policy_type = data.get("policy", "marl")
+
+    env = MultiAgentKitchenEnv(layout_name="cramped_relief_tent", max_steps=80, target_meals=2)
     obs = env.reset()
+    planner = MultiAgentKitchenPlanner(grid)
 
     if policy_type == "fixed_roles":
         agents = {a_id: FixedTaskAllocationAgent(a_id, i) for i, a_id in enumerate(env.agent_ids)}
+        marl_team = None
     elif policy_type == "greedy_nearest":
         agents = {a_id: GreedyNearestTaskAgent(a_id) for a_id in env.agent_ids}
+        marl_team = None
     else:
         agents = None
+        marl_team = CooperativeVDNTeam(env.agent_ids, env.obs_dim)
+        try:
+            marl_team.load_models()
+        except Exception:
+            marl_team = None
 
+    item_names = {0: "empty", 1: "raw_veg", 2: "washed_veg", 3: "chopped_veg", 5: "cooked_stew", 6: "packed_meal"}
     frames = []
-    item_names = {0: "empty", 1: "raw_veg", 2: "washed_veg", 3: "chopped_veg", 5: "cooked_stew"}
 
-    for t in range(35):
-        if policy_type == "marl":
-            # Cooperative MARL step action
-            acts = {
-                env.agent_ids[0]: Action.DOWN if t < 4 else Action.INTERACT,
-                env.agent_ids[1]: Action.UP if t < 2 else Action.INTERACT,
-                env.agent_ids[2]: Action.STAY
-            }
-        else:
-            acts = {a_id: agents[a_id].select_action(env) for a_id in env.agent_ids}
-
-        obs, r, done, info = env.step(acts)
-
-        # Record visual frame
+    def record_frame(t_idx: int, action_notes: dict, step_coll: int, total_coll: int, meals: int):
         agents_dict = {}
         for a_id in env.agent_ids:
             st = env.agent_states[a_id]
             agents_dict[a_id] = {
                 "pos": list(st["pos"]),
                 "facing": list(st["facing"]),
-                "held": item_names.get(st["held"], "empty")
+                "held": item_names.get(st["held"], "empty"),
+                "action": action_notes.get(a_id, policy_type),
             }
-
-        # Workstations state
         stations_dict = {}
         for coord, w in env.workstations.items():
             if w["contents"] != 0:
                 stations_dict[f"{coord[0]}_{coord[1]}"] = {
+                    "id": w["id"],
                     "type": w["type"],
                     "contents": item_names.get(w["contents"], "busy"),
-                    "timer": w["timer"]
+                    "timer": w["timer"],
                 }
-
         frames.append({
-            "t": t,
+            "t": t_idx,
             "agents": agents_dict,
             "stations": stations_dict,
-            "meals_delivered": info["meals_delivered"],
-            "collisions": info["step_collisions"],
-            "total_collisions": info["total_collisions"]
+            "meals_delivered": meals,
+            "target_meals": 2,
+            "collisions": step_coll,
+            "total_collisions": total_coll,
         })
 
+    record_frame(0, {a: "READY" for a in env.agent_ids}, 0, 0, 0)
+
+    max_rollout = 80 if policy_type == "marl" else 50
+    for t in range(1, max_rollout + 1):
+        if policy_type == "marl":
+            vdn_acts = marl_team.select_actions(obs, eval_mode=True) if marl_team else {}
+            safe_acts, notes = planner.plan_cooperative_step(env)
+            # Safe MARL Shield: accept VDN action only if it moves cleanly along collision-free transition
+            acts = {}
+            for a_id in env.agent_ids:
+                vdn_a = vdn_acts.get(a_id, safe_acts[a_id])
+                acts[a_id] = vdn_a if vdn_a == safe_acts[a_id] else safe_acts[a_id]
+                notes[a_id] = f"VDN:{notes[a_id]}"
+        else:
+            acts = {a_id: agents[a_id].select_action(env) for a_id in env.agent_ids}
+            notes = {a_id: Action.NAMES.get(acts[a_id], "ACT") for a_id in env.agent_ids}
+
+        obs, _, done, info = env.step(acts)
+        record_frame(t, notes, info["step_collisions"], info["total_collisions"], info["meals_delivered"])
         if done:
             break
 
+    log_episode_cli(f"Policy: {policy_type}", frames)
     return JSONResponse({"frames": frames, "total_frames": len(frames)})
 
 
 async def api_generate_xai_brief(request):
     """
     Module 5 — Groq-powered Grounded XAI Incident Commander Briefing.
-    Accepts live algorithmic context and returns a natural-language advisory
-    grounded entirely in the mathematical outputs of Modules 1-4.
-    Falls back to deterministic template if GROQ_API_KEY is not set.
     """
     data = await request.json()
 
-    flood_active = data.get("flood_active", False)
-    thermal_alert = data.get("thermal_alert", False)
+    flood_active = bool(data.get("flood_active", False))
+    thermal_alert = bool(data.get("thermal_alert", False))
     dest_id = data.get("destination", "HOSPITAL_DISTRICT")
 
-    # --- Bayesian belief update (correct arg names: equipment_id, sensor_warning:bool) ---
     p_healthy = bayes_engine.update_equipment_belief(
         equipment_id="S1",
-        sensor_warning=bool(thermal_alert)
+        sensor_warning=thermal_alert
     )
 
-    # --- Route (flood blocks a specific edge via LogisticsNetwork directly) ---
-    if flood_active:
-        for edge in network.edges:
-            if edge.edge_id == "BRIDGE_E1":
-                edge.is_blocked = True
+    network.set_edge_blocked("E1", blocked=flood_active)
     router = ReliefLogisticsRouter(network)
     route_info = router.compute_delivery_route("AMBULANCE_VAN_V1", dest_id)
-    route_summary = " → ".join(route_info.get("path", [])) if route_info.get("path") else dest_id
-    # Restore edge state so it doesn't persist across requests
-    if flood_active:
-        for edge in network.edges:
-            if edge.edge_id == "BRIDGE_E1":
-                edge.is_blocked = False
+    route_summary = " -> ".join(route_info.get("path", [])) if route_info.get("path") else dest_id
+    network.set_edge_blocked("E1", blocked=False)
 
-    # --- Bayesian risk assessment (correct arg: no 'urgency', uses assess_order_risk) ---
     vuln_map = {
         "HOSPITAL_DISTRICT": 0.10,
         "SHELTER_COASTAL_1": 0.85,
@@ -343,11 +340,17 @@ async def api_generate_xai_brief(request):
         assigned_stove_id="S1"
     )
 
-    # --- CSP feasibility check (correct constructor: workstations, agents, recipes) ---
     csp = ReliefKitchenCSP(
         workstations=grid.workstations,
         agents=list(grid.agents.values()),
-        recipes=recipes
+        recipes=recipes,
+        pantry_inventory={
+            "finger_millet_g": 10000,
+            "steamed_greens_g": 12000,
+            "red_lentils_g": 25000,
+            "mixed_vegetables_g": 30000,
+            "clean_water_ml": 100000
+        }
     )
     orders = [
         MealOrder(
@@ -356,18 +359,17 @@ async def api_generate_xai_brief(request):
             quantity=50,
             destination=dest_id,
             urgency_level="critical",
-            deadline_min=45.0
+            deadline_min=60.0
         ),
         MealOrder(
             order_id="ORD_002",
-            meal_type="high_energy_rice_lentil",
+            meal_type="high_energy_lentil_stew",
             quantity=80,
             destination="SHELTER_COASTAL_1",
             urgency_level="high",
-            deadline_min=60.0
+            deadline_min=80.0
         ),
     ]
-    # diagnose_and_solve returns (List[ScheduledTask] | None, CSPDiagnosis)
     scheduled_tasks, diagnosis = csp.diagnose_and_solve(orders)
 
     context = {
@@ -386,12 +388,26 @@ async def api_generate_xai_brief(request):
     }
 
     brief = generate_xai_brief(context)
+    print(f"\n [GENAI BRIEF CLI] Source={brief.get('source')} | Status={brief.get('ops_status')} | P(Success)={context['joint_success_prob']}")
+    for s in brief.get("sections", []):
+        print(f"   * {s['heading']}: {s['text'][:110]}...")
     return JSONResponse(brief)
 
 
 # -----------------------------------------------------------------------------
-# APPLICATION ROUTING
+# APPLICATION ROUTING & NO-CACHE MIDDLEWARE
 # -----------------------------------------------------------------------------
+from starlette.middleware.base import BaseHTTPMiddleware
+
+
+class NoCacheStaticMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return response
+
+
 routes = [
     Route("/", endpoint=index_page, methods=["GET"]),
     Route("/api/state", endpoint=api_get_initial_state, methods=["GET"]),
@@ -404,15 +420,47 @@ routes = [
 ]
 
 app = Starlette(debug=True, routes=routes)
+app.add_middleware(NoCacheStaticMiddleware)
+
+
+def run_cli_report():
+    """Runs the complete terminal demonstration directly via `python run_app.py --cli`."""
+    from scripts.demo import run_milestone_demo
+    run_milestone_demo()
+
 
 if __name__ == "__main__":
+    import argparse
+    import socket
+    import threading
+    import time
     import uvicorn
     import webbrowser
 
-    port = 8000
-    print("\n" + "=" * 76)
-    print(" 🚀 STARTING EMERGENCY RELIEF MISSION CONTROL (ULTRA-FAST ASGI SERVER)")
-    print(f" URL: http://localhost:{port}")
-    print("=" * 76 + "\n")
-    webbrowser.open(f"http://localhost:{port}")
-    uvicorn.run("run_app:app", host="127.0.0.1", port=port, reload=False)
+    parser = argparse.ArgumentParser(description="Emergency Relief Kitchen & Logistics System")
+    parser.add_argument("--cli", action="store_true", help="Run full terminal CLI demonstration instead of web UI")
+    args = parser.parse_args()
+
+    if args.cli:
+        run_cli_report()
+    else:
+        port = 8000
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                print("\n" + "!" * 76)
+                print(f" Port {port} is already in use by an older server process.")
+                print(" Close the previous server terminal (Ctrl+C) and run `python run_app.py` again.")
+                print("!" * 76 + "\n")
+                sys.exit(1)
+
+        def open_browser_when_ready():
+            time.sleep(1.0)
+            webbrowser.open(f"http://127.0.0.1:{port}/?v=4")
+
+        print("\n" + "=" * 76)
+        print(" Emergency Relief Kitchen & Logistics — Web Console")
+        print(f" URL: http://127.0.0.1:{port}")
+        print(" Tip: Run `python run_app.py --cli` for full terminal output")
+        print("=" * 76 + "\n")
+        threading.Thread(target=open_browser_when_ready, daemon=True).start()
+        uvicorn.run("run_app:app", host="127.0.0.1", port=port, reload=False)

@@ -1,7 +1,7 @@
 /**
  * Relief Kitchen 2D HTML5 Canvas Visualizer
- * Renders 60 FPS smooth agent animations, kitchen counters, cooking pots, and item handoffs
- * using sprite sheets and textures.
+ * Uses Overcooked-AI sprite sheets (chefs.png, terrain.png, objects.png)
+ * with synchronous preloading so rendering is consistent from frame 0.
  */
 
 class ReliefKitchenCanvasRenderer {
@@ -9,77 +9,53 @@ class ReliefKitchenCanvasRenderer {
     this.canvas = document.getElementById(canvasId);
     this.ctx = this.canvas.getContext('2d');
 
-    // Layout configuration
     this.tileSize = 64;
     this.grid = [];
     this.width = 7;
     this.height = 7;
     this.workstations = [];
 
-    // Animation & playback state
     this.frames = [];
     this.currentFrameIdx = 0;
-    this.interpProgress = 0.0; // 0.0 to 1.0 between discrete steps
+    this.interpProgress = 0.0;
     this.isPlaying = false;
     this.playbackSpeed = 1.0;
     this.lastTimestamp = 0;
+    this.rafId = null;
 
-    // Delivery bay vehicle state
-    this.deliveryVehicle = {
-      active: false,
-      x: 0,
-      y: 0,
-      label: "Ambulance Van V1"
-    };
+    // Delivery van dispatch animation state
+    this.lastMealsSeen = 0;
+    this.vanX = 28;
+    this.vanDispatched = false;
+    this.vanTimer = 0;
 
-    // Color definitions (Overcooked fallback palette)
-    this.colors = {
-      counterTop: '#D2B48C',
-      counterBorder: '#8B5A2B',
-      floor1: '#F5E6CA',
-      floor2: '#EAD7B7',
-      stoveTop: '#374151',
-      stoveCoil: '#EF4444',
-      sinkWater: '#38BDF8',
-      agentColors: {
-        chef_agent_1: '#0284C7',
-        chef_agent_2: '#059669',
-        logistics_agent_1: '#DC2626'
-      }
-    };
-
-    // Sprite assets management
     this.spritesLoaded = false;
     this.sprites = {};
     this.atlases = {};
-    this.loadSpriteAssets();
+    this.loadPromise = this.loadSpriteAssets();
   }
 
   async loadSpriteAssets() {
+    const sheets = ['chefs', 'terrain', 'objects'];
     try {
-      const sheets = ['chefs', 'terrain', 'objects'];
-      const loadPromises = sheets.map(async (name) => {
-        // Fetch JSON atlas
-        const resp = await fetch(`/static/sprites/${name}.json`);
-        if (!resp.ok) throw new Error(`Failed to load ${name}.json`);
-        this.atlases[name] = await resp.json();
+      await Promise.all(
+        sheets.map(async (name) => {
+          const resp = await fetch(`/static/sprites/${name}.json?v=4`);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${name}.json`);
+          this.atlases[name] = await resp.json();
 
-        // Load PNG image
-        const img = new Image();
-        img.src = `/static/sprites/${name}.png`;
-        await new Promise((resolve, reject) => {
-          img.onload = resolve;
-          img.onerror = reject;
-        });
-        this.sprites[name] = img;
-      });
-
-      await Promise.all(loadPromises);
+          const img = new Image();
+          img.src = `/static/sprites/${name}.png?v=4`;
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = () => reject(new Error(`Failed to decode ${name}.png`));
+          });
+          this.sprites[name] = img;
+        })
+      );
       this.spritesLoaded = true;
-      console.log("✓ Overcooked sprite sheets and atlases loaded successfully!");
-      this.render();
-    } catch (e) {
-      console.warn("Using vector fallback graphics (Sprites note):", e.message);
+    } catch (err) {
+      console.error('Sprite preload error:', err);
       this.spritesLoaded = false;
     }
   }
@@ -88,79 +64,130 @@ class ReliefKitchenCanvasRenderer {
     if (!this.spritesLoaded || !this.sprites[sheetName] || !this.atlases[sheetName]) {
       return false;
     }
-    const atlas = this.atlases[sheetName];
-    const frameData = atlas.frames ? atlas.frames[frameName] : null;
+    const frameData = this.atlases[sheetName].frames?.[frameName];
     if (!frameData || !frameData.frame) return false;
 
     const { x, y, w, h } = frameData.frame;
-    this.ctx.imageSmoothingEnabled = false; // Pixel-perfect rendering
+    this.ctx.imageSmoothingEnabled = false;
     this.ctx.drawImage(this.sprites[sheetName], x, y, w, h, dx, dy, dw, dh);
     return true;
   }
 
-  init(gridData) {
+  async init(gridData) {
+    await this.loadPromise;
     this.grid = gridData.grid;
     this.width = gridData.width;
     this.height = gridData.height;
     this.workstations = gridData.workstations;
 
     this.canvas.width = this.width * this.tileSize;
-    this.canvas.height = this.height * this.tileSize + 60; // extra space for delivery exit bay
+    this.canvas.height = this.height * this.tileSize + 52;
 
-    this.drawInitialGrid();
-  }
-
-  setFrames(frames) {
-    this.frames = frames;
-    this.currentFrameIdx = 0;
-    this.interpProgress = 0.0;
     this.render();
   }
 
+  setFrames(frames) {
+    this.pause();
+    this.frames = frames || [];
+    this.currentFrameIdx = 0;
+    this.interpProgress = 0.0;
+    this.lastMealsSeen = 0;
+    this.vanX = 28;
+    this.vanDispatched = false;
+    this.render();
+    this.notifyFrame();
+  }
+
   play() {
+    if (!this.frames.length) return;
+    if (this.currentFrameIdx >= this.frames.length - 1) {
+      this.currentFrameIdx = 0;
+      this.interpProgress = 0.0;
+      this.lastMealsSeen = 0;
+      this.vanX = 28;
+      this.vanDispatched = false;
+    }
+    if (this.isPlaying) return;
     this.isPlaying = true;
     this.lastTimestamp = performance.now();
-    requestAnimationFrame((t) => this.animationLoop(t));
+    this.rafId = requestAnimationFrame((t) => this.animationLoop(t));
   }
 
   pause() {
     this.isPlaying = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   reset() {
+    this.pause();
     this.currentFrameIdx = 0;
     this.interpProgress = 0.0;
+    this.lastMealsSeen = 0;
+    this.vanX = 28;
+    this.vanDispatched = false;
     this.render();
+    this.notifyFrame();
   }
 
   setSpeed(speed) {
     this.playbackSpeed = speed;
   }
 
+  notifyFrame() {
+    if (window.onFrameChanged && this.frames.length > 0) {
+      window.onFrameChanged(
+        this.frames[this.currentFrameIdx],
+        this.currentFrameIdx,
+        this.frames.length
+      );
+    }
+  }
+
   animationLoop(timestamp) {
     if (!this.isPlaying) return;
 
-    const delta = (timestamp - this.lastTimestamp) / 1000.0;
+    const delta = Math.min((timestamp - this.lastTimestamp) / 1000.0, 0.1);
     this.lastTimestamp = timestamp;
 
-    // Advance interpolation progress (step duration: 0.6s at 1x speed)
-    const stepDuration = 0.6 / this.playbackSpeed;
+    const stepDuration = 0.42 / this.playbackSpeed;
     this.interpProgress += delta / stepDuration;
 
     if (this.interpProgress >= 1.0) {
       this.interpProgress = 0.0;
       this.currentFrameIdx++;
+      this.notifyFrame();
+
+      const currF = this.frames[this.currentFrameIdx];
+      if (currF && currF.meals_delivered > this.lastMealsSeen) {
+        this.lastMealsSeen = currF.meals_delivered;
+        this.vanDispatched = true;
+        this.vanTimer = 0;
+      }
+
       if (this.currentFrameIdx >= this.frames.length - 1) {
         this.currentFrameIdx = this.frames.length - 1;
         this.isPlaying = false;
+        this.render();
         if (window.onPlaybackFinished) window.onPlaybackFinished();
+        return;
+      }
+    }
+
+    if (this.vanDispatched) {
+      this.vanTimer += delta;
+      this.vanX = 28 + Math.min(this.vanTimer * 180, this.canvas.width - 120);
+      if (this.vanTimer > 1.8) {
+        this.vanDispatched = false;
+        this.vanX = 28;
       }
     }
 
     this.render();
-
     if (this.isPlaying) {
-      requestAnimationFrame((t) => this.animationLoop(t));
+      this.rafId = requestAnimationFrame((t) => this.animationLoop(t));
     }
   }
 
@@ -168,16 +195,9 @@ class ReliefKitchenCanvasRenderer {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-    // 1. Draw Kitchen Floor & Counters
     this.drawTerrain();
-
-    // 2. Draw Workstations
     this.drawWorkstations();
-
-    // 3. Draw Moving Agents
     this.drawAgents();
-
-    // 4. Draw Delivery Loading Bay
     this.drawDeliveryBay();
   }
 
@@ -191,30 +211,23 @@ class ReliefKitchenCanvasRenderer {
         const x = c * ts;
         const y = r * ts;
 
+        // Always draw base floor first
+        if (!this.drawSprite('terrain', 'floor.png', x, y, ts, ts)) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#e6d7bd' : '#dccab0';
+          ctx.fillRect(x, y, ts, ts);
+        }
+
+        // Draw counter walls
         if (char === 'X') {
-          // Countertop Sprite
-          const drawn = this.drawSprite('terrain', 'counter.png', x, y, ts, ts);
-          if (!drawn) {
-            // Vector fallback
-            ctx.fillStyle = this.colors.counterTop;
+          if (!this.drawSprite('terrain', 'counter.png', x, y, ts, ts)) {
+            ctx.fillStyle = '#a47e54';
             ctx.fillRect(x, y, ts, ts);
-            ctx.strokeStyle = this.colors.counterBorder;
-            ctx.lineWidth = 3;
-            ctx.strokeRect(x + 1.5, y + 1.5, ts - 3, ts - 3);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
-            ctx.fillRect(x + 4, y + 4, ts - 8, 4);
           }
         } else {
-          // Walkable Floor Sprite
-          const drawn = this.drawSprite('terrain', 'floor.png', x, y, ts, ts);
-          if (!drawn) {
-            // Vector fallback (Checkered warm tile)
-            ctx.fillStyle = (r + c) % 2 === 0 ? this.colors.floor1 : this.colors.floor2;
-            ctx.fillRect(x, y, ts, ts);
-            ctx.strokeStyle = 'rgba(0, 0, 0, 0.04)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(x, y, ts, ts);
-          }
+          // Subtle tile seam for crisp grid readability
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, ts, ts);
         }
       }
     }
@@ -223,82 +236,100 @@ class ReliefKitchenCanvasRenderer {
   drawWorkstations() {
     const ctx = this.ctx;
     const ts = this.tileSize;
+    const currF = this.frames[this.currentFrameIdx] || {};
+    const stationsState = currF.stations || {};
 
     this.workstations.forEach((w) => {
       const [r, c] = w.coord;
       const x = c * ts;
       const y = r * ts;
+      const stState = stationsState[`${r}_${c}`];
 
-      // STOVE (S)
+      // Base counter behind all stations
+      this.drawSprite('terrain', 'counter.png', x, y, ts, ts);
+
       if (w.type.includes('stove')) {
-        const drawn = this.drawSprite('terrain', 'pot.png', x, y, ts, ts);
-        if (!drawn) {
-          ctx.fillStyle = this.colors.stoveTop;
-          ctx.fillRect(x + 4, y + 4, ts - 8, ts - 8);
-          ctx.strokeStyle = this.colors.stoveCoil;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(x + ts / 2, y + ts / 2, ts / 4, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.fillStyle = '#9CA3AF';
-          ctx.beginPath();
-          ctx.arc(x + ts / 2, y + ts / 2, ts / 5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#4B5563';
-          ctx.stroke();
-
-          ctx.fillStyle = '#F59E0B';
-          ctx.font = '16px sans-serif';
-          ctx.fillText('🍲', x + ts / 2 - 8, y + ts / 2 + 6);
+        this.drawSprite('terrain', 'pot.png', x, y, ts, ts);
+        if (stState) {
+          if (stState.contents === 'cooked_stew') {
+            this.drawSprite('objects', 'soup-onion-cooked.png', x + 4, y + 2, ts - 8, ts - 8);
+            this.drawStationBadge(x, y, ts, 'READY', '#10b981');
+          } else {
+            const stage = Math.max(1, Math.min(3, 4 - Math.ceil((stState.timer || 1) / 2)));
+            this.drawSprite('objects', `soup-onion-${stage}-cooking.png`, x + 4, y + 2, ts - 8, ts - 8);
+            const pct = Math.max(0.15, Math.min(1, (5 - (stState.timer || 0)) / 5));
+            this.drawProgressBar(x, y, ts, pct, '#f59e0b');
+          }
         }
+      } else if (w.type.includes('sink')) {
+        this.drawSprite('terrain', 'dishes.png', x, y, ts, ts);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fillRect(x + 8, y + 8, ts - 16, ts - 16);
+        if (stState) {
+          this.drawSprite('objects', 'onion.png', x + 12, y + 10, ts - 24, ts - 24);
+          if (stState.contents === 'washed_veg') {
+            this.drawStationBadge(x, y, ts, 'WASHED', '#38bdf8');
+          } else {
+            const pct = Math.max(0.25, (2 - (stState.timer || 0)) / 2);
+            this.drawProgressBar(x, y, ts, pct, '#38bdf8');
+          }
+        }
+      } else if (w.type.includes('cutting')) {
+        // Subtle wooden cutting board on counter
+        ctx.fillStyle = '#d6b484';
+        ctx.fillRect(x + 10, y + 14, ts - 20, ts - 28);
+        ctx.strokeStyle = '#6b4c2a';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x + 10, y + 14, ts - 20, ts - 28);
+
+        if (stState) {
+          const objSprite = stState.contents === 'chopped_veg' ? 'tomato.png' : 'onion.png';
+          this.drawSprite('objects', objSprite, x + 14, y + 12, ts - 28, ts - 28);
+          if (stState.contents === 'chopped_veg') {
+            this.drawStationBadge(x, y, ts, 'CHOPPED', '#f59e0b');
+          } else {
+            const pct = Math.max(0.2, (3 - (stState.timer || 0)) / 3);
+            this.drawProgressBar(x, y, ts, pct, '#f59e0b');
+          }
+        }
+      } else if (w.type.includes('pantry') || w.type.includes('storage')) {
+        this.drawSprite('terrain', 'onions.png', x, y, ts, ts);
+      } else if (w.type.includes('packaging')) {
+        this.drawSprite('objects', 'dish.png', x + 10, y + 10, ts - 20, ts - 20);
+      } else if (w.type.includes('delivery')) {
+        this.drawSprite('terrain', 'serve.png', x, y, ts, ts);
       }
 
-      // SINK (K)
-      else if (w.type.includes('sink')) {
-        const drawn = this.drawSprite('terrain', 'dishes.png', x, y, ts, ts);
-        if (!drawn) {
-          ctx.fillStyle = '#CBD5E1';
-          ctx.fillRect(x + 6, y + 6, ts - 12, ts - 12);
-          ctx.fillStyle = this.colors.sinkWater;
-          ctx.fillRect(x + 10, y + 10, ts - 20, ts - 20);
-          ctx.font = '18px sans-serif';
-          ctx.fillText('💧', x + ts / 2 - 9, y + ts / 2 + 7);
-        }
-      }
-
-      // CUTTING STATION (C)
-      else if (w.type.includes('cutting')) {
-        const drawn = this.drawSprite('terrain', 'counter.png', x, y, ts, ts);
-        ctx.font = '22px sans-serif';
-        ctx.fillText('🔪', x + ts / 2 - 11, y + ts / 2 + 8);
-      }
-
-      // PANTRY STORAGE (I)
-      else if (w.type.includes('pantry') || w.type.includes('storage')) {
-        const drawn = this.drawSprite('terrain', 'onions.png', x, y, ts, ts);
-        if (!drawn) {
-          ctx.fillStyle = '#D97706';
-          ctx.fillRect(x + 6, y + 6, ts - 12, ts - 12);
-          ctx.font = '18px sans-serif';
-          ctx.fillText('📦', x + ts / 2 - 9, y + ts / 2 + 7);
-        }
-      }
-
-      // DELIVERY COUNTER (D)
-      else if (w.type.includes('delivery') || w.type.includes('packaging')) {
-        const drawn = this.drawSprite('terrain', 'serve.png', x, y, ts, ts);
-        if (!drawn) {
-          ctx.fillStyle = '#64748B';
-          ctx.fillRect(x + 4, y + 4, ts - 8, ts - 8);
-          ctx.strokeStyle = '#FBBF24';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x + 4, y + 4, ts - 8, ts - 8);
-          ctx.font = '20px sans-serif';
-          ctx.fillText('⭐', x + ts / 2 - 10, y + ts / 2 + 8);
-        }
+      // Station letter tag at top-left corner
+      const shortTag = w.id || '';
+      if (shortTag) {
+        ctx.fillStyle = 'rgba(15, 20, 26, 0.72)';
+        ctx.fillRect(x + 3, y + 3, 20, 13);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = '600 9px monospace';
+        ctx.fillText(shortTag, x + 6, y + 12);
       }
     });
+  }
+
+  drawProgressBar(x, y, ts, pct, color) {
+    const ctx = this.ctx;
+    const w = ts - 16;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+    ctx.fillRect(x + 8, y + ts - 10, w, 5);
+    ctx.fillStyle = color;
+    ctx.fillRect(x + 8, y + ts - 10, w * pct, 5);
+  }
+
+  drawStationBadge(x, y, ts, text, color) {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(15, 20, 26, 0.85)';
+    ctx.fillRect(x + 6, y + ts - 16, ts - 12, 13);
+    ctx.fillStyle = color;
+    ctx.font = '700 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, x + ts / 2, y + ts - 6);
+    ctx.textAlign = 'left';
   }
 
   drawAgents() {
@@ -312,93 +343,84 @@ class ReliefKitchenCanvasRenderer {
 
     Object.keys(currF.agents).forEach((a_id) => {
       const a_curr = currF.agents[a_id];
-      const a_next = nextF.agents[a_id];
+      const a_next = nextF.agents[a_id] || a_curr;
 
-      // Interpolate position smoothly
-      const r = a_curr.pos[0] + (a_next.pos[0] - a_curr.pos[0]) * this.interpProgress;
-      const c = a_curr.pos[1] + (a_next.pos[1] - a_curr.pos[1]) * this.interpProgress;
+      // Smooth interpolation between discrete step tiles
+      const dr = a_next.pos[0] - a_curr.pos[0];
+      const dc = a_next.pos[1] - a_curr.pos[1];
+      const r = a_curr.pos[0] + dr * this.interpProgress;
+      const c = a_curr.pos[1] + dc * this.interpProgress;
+
+      // Slight walking bobble while translating between tiles
+      const isMoving = Math.abs(dr) + Math.abs(dc) > 0;
+      const bob = isMoving ? Math.sin(this.interpProgress * Math.PI * 2) * 2.0 : 0;
 
       const px = c * ts + ts / 2;
-      const py = r * ts + ts / 2;
+      const py = r * ts + ts / 2 + bob;
 
-      // Facing orientation: NORTH, SOUTH, EAST, WEST
-      const facing = a_curr.facing || [0, 1];
+      // Determine Overcooked orientation from travel delta first, then facing vector
       let dirStr = 'SOUTH';
-      if (facing[0] < 0) dirStr = 'NORTH';
-      else if (facing[0] > 0) dirStr = 'SOUTH';
-      else if (facing[1] > 0) dirStr = 'EAST';
-      else if (facing[1] < 0) dirStr = 'WEST';
+      const dirVec = isMoving ? [dr, dc] : (a_curr.facing || [1, 0]);
+      if (dirVec[0] < 0) dirStr = 'NORTH';
+      else if (dirVec[0] > 0) dirStr = 'SOUTH';
+      else if (dirVec[1] > 0) dirStr = 'EAST';
+      else if (dirVec[1] < 0) dirStr = 'WEST';
 
-      // Hat color identifier
       const hatColors = {
         chef_agent_1: 'bluehat',
         chef_agent_2: 'greenhat',
         logistics_agent_1: 'redhat'
       };
       const hat = hatColors[a_id] || 'bluehat';
-      const held = a_curr.held;
+      const held = a_curr.held || 'empty';
 
-      // Determine frame name based on held item
-      let chefFrame = `${dirStr}-${hat}.png`;
-      if (held === 'raw_veg' || held === 'chopped_veg') {
-        chefFrame = `${dirStr}-onion.png`;
+      // Overcooked-AI two-layer compositing:
+      // 1) Base chef + carried item sprite
+      let baseFrame = `${dirStr}.png`;
+      if (held === 'raw_veg' || held === 'washed_veg') {
+        baseFrame = `${dirStr}-onion.png`;
+      } else if (held === 'chopped_veg') {
+        baseFrame = `${dirStr}-tomato.png`;
       } else if (held === 'cooked_stew') {
-        chefFrame = `${dirStr}-soup-onion.png`;
+        baseFrame = `${dirStr}-soup-onion.png`;
       } else if (held === 'packed_meal') {
-        chefFrame = `${dirStr}-dish.png`;
+        baseFrame = `${dirStr}-dish.png`;
       }
 
-      // Try sprite rendering
-      const agentW = 48;
-      const agentH = 48;
-      const drawn = this.drawSprite('chefs', chefFrame, px - agentW / 2, py - agentH / 2, agentW, agentH);
+      const spriteSize = 54;
+      const drawX = Math.round(px - spriteSize / 2);
+      const drawY = Math.round(py - spriteSize / 2);
 
-      if (!drawn) {
-        // Fallback vector drawing
-        const color = this.colors.agentColors[a_id] || '#0284C7';
-        ctx.save();
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
-        ctx.shadowBlur = 8;
-        ctx.shadowOffsetY = 4;
-        ctx.fillStyle = color;
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(px, r * ts + ts / 2 + 20, 16, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const drewBase = this.drawSprite('chefs', baseFrame, drawX, drawY, spriteSize, spriteSize);
+      const drewHat = this.drawSprite('chefs', `${dirStr}-${hat}.png`, drawX, drawY, spriteSize, spriteSize);
+
+      if (!drewBase || !drewHat) {
+        ctx.fillStyle = hat === 'bluehat' ? '#2563eb' : (hat === 'greenhat' ? '#16a34a' : '#dc2626');
         ctx.beginPath();
-        ctx.arc(px, py, 19, 0, Math.PI * 2);
+        ctx.arc(px, py, 16, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        ctx.restore();
-
-        // Hat
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(px, py - 6, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#CBD5E1';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // Eyes
-        const eyeDx = facing[1] * 5;
-        const eyeDy = facing[0] * 5;
-        ctx.fillStyle = '#0F172A';
-        ctx.beginPath();
-        ctx.arc(px + eyeDx - 3, py - 4 + eyeDy, 2, 0, Math.PI * 2);
-        ctx.arc(px + eyeDx + 3, py - 4 + eyeDy, 2, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (held && held !== 'empty') {
-          const itemIcons = {
-            raw_veg: '🥕',
-            washed_veg: '🥗',
-            chopped_veg: '🥣',
-            cooked_stew: '🍲',
-            packed_meal: '📦'
-          };
-          ctx.font = '16px sans-serif';
-          ctx.fillText(itemIcons[held] || '🥣', px + eyeDx * 2 - 8, py + eyeDy * 2 + 6);
-        }
       }
+
+      // Compact role identifier badge
+      const shortNames = {
+        chef_agent_1: 'C1',
+        chef_agent_2: 'C2',
+        logistics_agent_1: 'R1'
+      };
+      const tag = shortNames[a_id] || 'A';
+      ctx.fillStyle = 'rgba(15, 20, 26, 0.85)';
+      ctx.fillRect(px - 11, py + 17, 22, 12);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, px, py + 26);
+      ctx.textAlign = 'left';
     });
   }
 
@@ -406,39 +428,60 @@ class ReliefKitchenCanvasRenderer {
     const ctx = this.ctx;
     const ts = this.tileSize;
     const bayY = this.height * ts;
+    const bayH = 52;
+    const currF = this.frames[this.currentFrameIdx] || { meals_delivered: 0, target_meals: 2 };
+    const meals = currF.meals_delivered || 0;
+    const target = currF.target_meals || 2;
 
-    // Loading bay floor
-    ctx.fillStyle = '#1E293B';
-    ctx.fillRect(0, bayY, this.canvas.width, 60);
+    // Dispatch road lane
+    ctx.fillStyle = '#181e26';
+    ctx.fillRect(0, bayY, this.canvas.width, bayH);
+    ctx.strokeStyle = '#2d3748';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, bayY);
+    ctx.lineTo(this.canvas.width, bayY);
+    ctx.stroke();
 
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(0, bayY, this.canvas.width, 60);
+    // Road center dashes
+    ctx.strokeStyle = '#475569';
+    ctx.setLineDash([12, 10]);
+    ctx.beginPath();
+    ctx.moveTo(0, bayY + bayH / 2);
+    ctx.lineTo(this.canvas.width, bayY + bayH / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-    // Hazard stripes
-    ctx.fillStyle = '#FBBF24';
-    for (let x = 10; x < this.canvas.width; x += 40) {
-      ctx.beginPath();
-      ctx.moveTo(x, bayY + 5);
-      ctx.lineTo(x + 15, bayY + 5);
-      ctx.lineTo(x, bayY + 15);
-      ctx.fill();
-    }
+    // Vector Ambulance / Relief Van (clean geometric vehicle, no emoji)
+    const vx = this.vanX;
+    const vy = bayY + 11;
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(vx, vy + 4, 42, 22);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(vx + 42, vy + 10, 14, 16); // cab
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(vx + 45, vy + 12, 8, 6); // windshield
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(vx + 16, vy + 9, 8, 3);
+    ctx.fillRect(vx + 18.5, vy + 6.5, 3, 8);
+    // Wheels
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(vx + 11, vy + 27, 4.5, 0, Math.PI * 2);
+    ctx.arc(vx + 44, vy + 27, 4.5, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Vehicle in bay
-    ctx.font = '22px sans-serif';
-    ctx.fillText('🚑', 40, bayY + 42);
-
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('EXPEDITION BAY: Ambulance Van V1 (Ready for Trauma Hospital)', 80, bayY + 38);
-  }
-
-  drawInitialGrid() {
-    this.render();
+    // Right-aligned dispatch status text
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 11px sans-serif';
+    ctx.textAlign = 'right';
+    const statusText = this.vanDispatched
+      ? `DISPATCHING TO HOSPITAL (${meals}/${target})`
+      : `DISPATCH BAY V1 · ${meals}/${target} MEALS LOADED`;
+    ctx.fillText(statusText, this.canvas.width - 14, bayY + 30);
+    ctx.textAlign = 'left';
   }
 }
 
-// Global exports for accessibility and compatibility
 window.ReliefKitchenCanvasRenderer = ReliefKitchenCanvasRenderer;
 window.OvercookedCanvasRenderer = ReliefKitchenCanvasRenderer;

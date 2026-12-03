@@ -1,32 +1,30 @@
 /**
- * Main Controller for the Emergency Relief Mission Control Dashboard.
- * Interacts with Starlette REST endpoints (<2ms response) and updates Relief Kitchen Canvas.
- * Module 5: Groq XAI Incident Commander integration.
+ * Emergency Relief Kitchen & Logistics UI Controller
+ * Coordinates sprite canvas playback, CSP schedule updates, Bayesian risk routing,
+ * and Module 5 Groq GenAI operational inferences.
  */
 
 let renderer = null;
-let currentMode = "search_astar"; // 'search_astar' or 'marl'
+let currentMode = "search_astar";
 let activeFrames = [];
-let lastMarlContext = null; // Store last MARL sim context for XAI brief
+let lastSimContext = {
+  meals_delivered: 0,
+  target_meals: 2,
+  total_collisions: 0,
+  policy_type: "search_astar",
+};
 
 document.addEventListener("DOMContentLoaded", async () => {
   renderer = new ReliefKitchenCanvasRenderer("kitchenCanvas");
 
-  // 1. Fetch initial state
+  // Preload sprites & grid geometry before initial draw
   const res = await fetch("/api/state");
   const data = await res.json();
-  renderer.init(data);
+  await renderer.init(data);
 
-  // 2. Setup event listeners
   setupControls();
-
-  // 3. Initial load of Time-Space A* search trajectories
-  await loadSearchPlan();
-
-  // 4. Initial CSP solve
+  await loadTrajectoryForMode("search_astar");
   await updateCSPSchedule();
-
-  // 5. Initial Risk calculation
   await updateRiskAndRouting();
 });
 
@@ -37,39 +35,67 @@ function setupControls() {
   const selectMode = document.getElementById("selectMode");
   const chkFlood = document.getElementById("chkFlood");
   const chkThermal = document.getElementById("chkThermal");
+  const btnXaiBrief = document.getElementById("btnXaiBrief");
+
+  window.onFrameChanged = (frame, idx, total) => {
+    const maxStep = Math.max(total - 1, 0);
+    document.getElementById("stepCounter").innerText = `Step ${idx} / ${maxStep}`;
+    document.getElementById("headerStepSummary").innerText = `Step ${idx} / ${maxStep}`;
+    document.getElementById("mealCounter").innerText = `Meals: ${frame.meals_delivered || 0} / ${frame.target_meals || 2}`;
+    document.getElementById("collisionCounter").innerText = `Collisions: ${frame.total_collisions || 0}`;
+
+    const ag = frame.agents || {};
+    if (ag.chef_agent_1) {
+      document.getElementById("c1Held").innerText = ag.chef_agent_1.held || "empty";
+      document.getElementById("c1Detail").innerText = `[${ag.chef_agent_1.pos.join(",")}] · ${ag.chef_agent_1.action || "Active"}`;
+    }
+    if (ag.chef_agent_2) {
+      document.getElementById("c2Held").innerText = ag.chef_agent_2.held || "empty";
+      document.getElementById("c2Detail").innerText = `[${ag.chef_agent_2.pos.join(",")}] · ${ag.chef_agent_2.action || "Active"}`;
+    }
+    if (ag.logistics_agent_1) {
+      document.getElementById("r1Held").innerText = ag.logistics_agent_1.held || "empty";
+      document.getElementById("r1Detail").innerText = `[${ag.logistics_agent_1.pos.join(",")}] · ${ag.logistics_agent_1.action || "Active"}`;
+    }
+  };
+
+  window.onPlaybackFinished = () => {
+    btnPlay.classList.remove("primary");
+    document.getElementById("statusLabel").innerText = "Episode complete";
+  };
 
   btnPlay.addEventListener("click", () => {
     renderer.play();
     btnPlay.classList.add("primary");
     btnPause.classList.remove("primary");
+    document.getElementById("statusLabel").innerText = "Running simulation...";
   });
 
   btnPause.addEventListener("click", () => {
     renderer.pause();
     btnPause.classList.add("primary");
     btnPlay.classList.remove("primary");
+    document.getElementById("statusLabel").innerText = "Paused";
   });
 
   btnReset.addEventListener("click", () => {
     renderer.reset();
     btnPlay.classList.remove("primary");
+    btnPause.classList.remove("primary");
+    document.getElementById("statusLabel").innerText = "Reset to t=0";
   });
 
   document.querySelectorAll(".speed-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
-      document.querySelectorAll(".speed-btn").forEach((b) => b.classList.remove("primary"));
-      e.target.classList.add("primary");
+      document.querySelectorAll(".speed-btn").forEach((b) => b.classList.remove("active"));
+      e.target.classList.add("active");
       renderer.setSpeed(parseFloat(e.target.dataset.speed));
     });
   });
 
   selectMode.addEventListener("change", async (e) => {
     currentMode = e.target.value;
-    if (currentMode === "search_astar") {
-      await loadSearchPlan();
-    } else {
-      await loadMARLSimulation();
-    }
+    await loadTrajectoryForMode(currentMode);
   });
 
   chkFlood.addEventListener("change", updateRiskAndRouting);
@@ -79,48 +105,48 @@ function setupControls() {
     chk.addEventListener("change", updateCSPSchedule);
   });
 
-  // Module 5 — XAI Brief button
-  const btnXaiBrief = document.getElementById("btnXaiBrief");
   if (btnXaiBrief) {
     btnXaiBrief.addEventListener("click", generateXaiBrief);
   }
 }
 
-async function loadSearchPlan() {
-  document.getElementById("statusLabel").innerText = "Computing Time-Space A* (0 Collisions)...";
-  const res = await fetch("/api/search_plan", { method: "POST" });
-  const data = await res.json();
-
-  if (data.success) {
-    activeFrames = data.frames;
+async function loadTrajectoryForMode(mode) {
+  const statusEl = document.getElementById("statusLabel");
+  if (mode === "search_astar") {
+    statusEl.innerText = "Planning Time-Space A* paths...";
+    const res = await fetch("/api/search_plan", { method: "POST" });
+    const data = await res.json();
+    if (data.success && data.frames) {
+      activeFrames = data.frames;
+      renderer.setFrames(activeFrames);
+      const lastF = activeFrames[activeFrames.length - 1] || {};
+      lastSimContext = {
+        meals_delivered: lastF.meals_delivered || 0,
+        target_meals: lastF.target_meals || 2,
+        total_collisions: lastF.total_collisions || 0,
+        policy_type: "marl",
+      };
+      statusEl.innerText = `Ready · ${data.total_steps} steps (${data.meals_delivered} meals)`;
+    }
+  } else {
+    statusEl.innerText = `Simulating ${mode} policy...`;
+    const res = await fetch("/api/marl_sim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ policy: mode }),
+    });
+    const data = await res.json();
+    activeFrames = data.frames || [];
     renderer.setFrames(activeFrames);
-    document.getElementById("statusLabel").innerText = `Time-Space A* Path Ready (${data.total_steps} steps)`;
-    document.getElementById("stepCounter").innerText = `Total Steps: ${data.total_steps}`;
+    const lastF = activeFrames[activeFrames.length - 1] || {};
+    lastSimContext = {
+      meals_delivered: lastF.meals_delivered || 0,
+      target_meals: lastF.target_meals || 2,
+      total_collisions: lastF.total_collisions || 0,
+      policy_type: mode,
+    };
+    statusEl.innerText = `Ready · ${data.total_frames} steps (${lastF.meals_delivered || 0} meals)`;
   }
-}
-
-async function loadMARLSimulation() {
-  document.getElementById("statusLabel").innerText = "Simulating Cooperative MARL (VDN Policy)...";
-  const res = await fetch("/api/marl_sim", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ policy: "marl" })
-  });
-  const data = await res.json();
-
-  activeFrames = data.frames;
-  renderer.setFrames(activeFrames);
-  document.getElementById("statusLabel").innerText = `Cooperative MARL Active (${data.total_frames} frames)`;
-  document.getElementById("stepCounter").innerText = `Total Steps: ${data.total_frames}`;
-
-  // Store context for XAI brief
-  const lastFrame = data.frames[data.frames.length - 1] || {};
-  lastMarlContext = {
-    meals_delivered: lastFrame.meals_delivered || 0,
-    target_meals: 2,
-    total_collisions: lastFrame.total_collisions || 0,
-    policy_type: "marl",
-  };
 }
 
 async function updateCSPSchedule() {
@@ -128,28 +154,27 @@ async function updateCSPSchedule() {
   document.querySelectorAll(".facility-chk:checked").forEach((chk) => {
     selectedDests.push(chk.value);
   });
-
   if (selectedDests.length === 0) selectedDests.push("HOSPITAL_DISTRICT");
 
   const res = await fetch("/api/solve_csp", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ destinations: selectedDests, deadline_min: 60.0 })
+    body: JSON.stringify({ destinations: selectedDests, deadline_min: 60.0 }),
   });
   const data = await res.json();
 
   const tbody = document.getElementById("cspTableBody");
   tbody.innerHTML = "";
 
-  data.tasks.slice(0, 8).forEach((t) => {
+  data.tasks.slice(0, 10).forEach((t) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><strong>${t.order_id}</strong></td>
       <td>${t.name}</td>
-      <td><span style="color: var(--accent-amber)">${t.workstation}</span></td>
+      <td><code>${t.workstation}</code></td>
       <td>${t.agent}</td>
-      <td>${t.start_min}m - ${t.end_min}m</td>
-      <td><span class="badge ${t.urgency}">${t.urgency.toUpperCase()}</span></td>
+      <td><code>${t.start_min}m–${t.end_min}m</code></td>
+      <td><span class="tag ${t.urgency}">${t.urgency}</span></td>
     `;
     tbody.appendChild(tr);
   });
@@ -157,7 +182,7 @@ async function updateCSPSchedule() {
   const auditBox = document.getElementById("auditBox");
   if (!data.is_feasible) {
     auditBox.style.display = "block";
-    auditBox.innerText = `Infeasibility Detected: ${JSON.stringify(data.root_causes)}`;
+    auditBox.innerText = `Schedule Infeasible: ${JSON.stringify(data.root_causes)}`;
   } else {
     auditBox.style.display = "none";
   }
@@ -173,42 +198,36 @@ async function updateRiskAndRouting() {
     body: JSON.stringify({
       destination: "HOSPITAL_DISTRICT",
       flood_e1: floodBridge,
-      thermal_warning: thermalAlert
-    })
+      thermal_warning: thermalAlert,
+    }),
   });
   const data = await res.json();
 
-  // Update Belief Metrics
   const pStove = document.getElementById("metricStove");
   pStove.innerText = `${(data.stove_healthy_prob * 100).toFixed(1)}%`;
-  pStove.className = data.stove_healthy_prob < 0.6 ? "metric-val warn" : "metric-val";
+  pStove.className = data.stove_healthy_prob < 0.6 ? "metric-inline-val warn" : "metric-inline-val";
 
   const pJoint = document.getElementById("metricJoint");
   pJoint.innerText = `${(data.joint_success_prob * 100).toFixed(1)}%`;
-  pJoint.className = data.joint_success_prob < 0.65 ? "metric-val danger" : "metric-val";
+  pJoint.className = data.joint_success_prob < 0.65 ? "metric-inline-val danger" : "metric-inline-val";
 
-  // Update Route Detour Info
   const routeBox = document.getElementById("routeInfoBox");
-  if (data.route.path) {
+  if (data.route && data.route.path) {
     routeBox.innerHTML = `
-      <strong>Optimal Route:</strong> ${data.route.path.join(" ➔ ")}<br>
-      <strong>Est. Transit Time:</strong> ${data.route.estimated_transit_time_min} mins
-      ${floodBridge ? ' <span style="color: var(--accent-amber); font-weight:bold;">[DETOUR VIA BYPASS]</span>' : ''}
+      <strong>Route:</strong> ${data.route.path.join(" -> ")}
+      (${data.route.estimated_transit_time_min}m)
+      ${floodBridge ? '<span style="color: var(--amber); font-weight: 600;"> [DETOUR]</span>' : ''}
     `;
   }
 
-  // Update Contingency Warning
   const alertContingency = document.getElementById("alertContingency");
   if (data.contingency) {
     alertContingency.style.display = "block";
-    alertContingency.innerText = `⚠️ CONTINGENCY: ${data.contingency}`;
+    alertContingency.innerText = `Contingency: ${data.contingency}`;
   } else {
     alertContingency.style.display = "none";
   }
 }
-
-
-// ─── Module 5: Groq XAI Incident Commander ───────────────────────────────────
 
 async function generateXaiBrief() {
   const loader = document.getElementById("xaiLoader");
@@ -221,15 +240,13 @@ async function generateXaiBrief() {
   briefBox.style.display = "none";
   placeholder.style.display = "none";
   btn.disabled = true;
-  btn.innerText = "⏳ Generating...";
+  btn.innerText = "Generating...";
 
-  // Build context from current page state
   const floodActive = document.getElementById("chkFlood").checked;
   const thermalAlert = document.getElementById("chkThermal").checked;
-  const ctx = lastMarlContext || { meals_delivered: 0, target_meals: 2, total_collisions: 0, policy_type: "marl" };
 
   const payload = {
-    ...ctx,
+    ...lastSimContext,
     flood_active: floodActive,
     thermal_alert: thermalAlert,
     destination: "HOSPITAL_DISTRICT",
@@ -241,54 +258,57 @@ async function generateXaiBrief() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`HTTP ${res.status}: ${errText.slice(0, 140)}`);
+    }
     const data = await res.json();
 
     loader.style.display = "none";
     btn.disabled = false;
-    btn.innerText = "⚡ GENERATE BRIEF";
+    btn.innerText = "Generate Inference";
 
-    // Update model label
-    const sourceTag = data.source === "groq_llm"
-      ? `<span style="color: #a78bfa;">Groq · ${data.model}</span>`
-      : `<span style="color: #94a3b8;">Deterministic Fallback (set GROQ_API_KEY in .env)</span>`;
-    modelLabel.innerHTML = `Powered by ${sourceTag} · ${data.tokens_used ? data.tokens_used + " tokens" : ""}`;
+    modelLabel.innerText = data.source === "groq_llm"
+      ? `Groq · ${data.model}${data.tokens_used ? ` · ${data.tokens_used} tokens` : ""}`
+      : "Grounded Template Mode (set GROQ_API_KEY in .env for live Groq LLM)";
 
-    // Status badge
-    const colorMap = { green: "#10b981", amber: "#f59e0b", red: "#ef4444" };
-    const badgeColor = colorMap[data.ops_color] || "#6b7280";
+    const statusColors = { green: "#3fb950", amber: "#d29922", red: "#f85149" };
+    const accent = statusColors[data.ops_color] || "#8b949e";
+
     let html = `
-      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 8px 12px; background: ${badgeColor}22; border-left: 3px solid ${badgeColor}; border-radius: 4px;">
-        <span style="color: ${badgeColor}; font-weight: 800; font-size: 13px;">● ${data.ops_status}</span>
-        <span style="color: var(--text-muted); font-size: 11px;">
-          ${data.meals_delivered}/${data.target_meals} meals · P(Success) = ${(data.joint_success_prob * 100).toFixed(1)}%
+      <div class="xai-status-strip" style="border-left-color: ${accent};">
+        <span style="font-weight: 600; color: ${accent};">${data.ops_status}</span>
+        <span style="color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px;">
+          Delivered: ${data.meals_delivered}/${data.target_meals} · P(Success) = ${(data.joint_success_prob * 100).toFixed(1)}%
         </span>
       </div>
+      <div class="xai-grid">
     `;
 
-    // Sections
     (data.sections || []).forEach((sec) => {
+      const cleanHeading = sec.heading.replace(/^[^\w]+/, "").trim();
       html += `
-        <div style="margin-bottom: 14px; padding: 10px; background: #0d1527; border-radius: 6px; border: 1px solid #1e3a5f;">
-          <div style="font-weight: 700; color: #93c5fd; margin-bottom: 6px; font-size: 12px;">${sec.heading}</div>
-          <div style="color: #cbd5e1; line-height: 1.6;">${sec.text.replace(/\n/g, "<br>")}</div>
+        <div class="xai-item">
+          <div class="xai-item-title">${cleanHeading}</div>
+          <div class="xai-item-body">${sec.text.replace(/\n/g, "<br>")}</div>
         </div>
       `;
     });
 
-    // Groq error note if fallback
+    html += `</div>`;
+
     if (data.groq_error) {
-      html += `<div style="font-size: 11px; color: #f87171; margin-top: 6px;">⚠️ Groq API error: ${data.groq_error}</div>`;
+      html += `<div style="margin-top: 8px; font-size: 11px; color: var(--red);">Fallback active (${data.groq_error})</div>`;
     }
 
     briefBox.innerHTML = html;
     briefBox.style.display = "block";
-
   } catch (err) {
     loader.style.display = "none";
     btn.disabled = false;
-    btn.innerText = "⚡ GENERATE BRIEF";
+    btn.innerText = "Generate Inference";
     placeholder.style.display = "block";
-    placeholder.style.color = "#f87171";
-    placeholder.innerHTML = `❌ Request failed: ${err.message}`;
+    placeholder.style.color = "#f85149";
+    placeholder.innerText = `Request error: ${err.message}`;
   }
 }
